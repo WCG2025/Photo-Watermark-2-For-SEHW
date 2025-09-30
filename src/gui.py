@@ -31,11 +31,26 @@ class DraggableImageLabel(QLabel):
         self.watermark_rect = QRect()
         self.preview_image = None
         self.scale_factor = 1.0  # 预览图与原图的缩放比例
+        self.image_offset = QPoint(0, 0)  # 图片在预览区域中的偏移量
         
     def set_preview_image(self, pixmap):
         """设置预览图片"""
         self.preview_image = pixmap
         self.setPixmap(pixmap)
+        
+        # 计算图片在标签中的偏移量（因为图片居中显示）
+        if pixmap:
+            label_width = self.width()
+            label_height = self.height()
+            pixmap_width = pixmap.width()
+            pixmap_height = pixmap.height()
+            
+            # 计算水平和垂直偏移
+            offset_x = max(0, (label_width - pixmap_width) // 2)
+            offset_y = max(0, (label_height - pixmap_height) // 2)
+            self.image_offset = QPoint(offset_x, offset_y)
+        else:
+            self.image_offset = QPoint(0, 0)
     
     def set_watermark_rect(self, rect):
         """设置水印矩形区域"""
@@ -48,6 +63,10 @@ class DraggableImageLabel(QLabel):
     def set_scale_factor(self, factor):
         """设置缩放因子"""
         self.scale_factor = factor
+    
+    def set_image_offset(self, offset):
+        """设置图片偏移量"""
+        self.image_offset = offset
     
     def mousePressEvent(self, event):
         """鼠标按下事件"""
@@ -64,8 +83,10 @@ class DraggableImageLabel(QLabel):
             # 拖拽水印 - 计算新位置
             new_pos = event.pos() - self.drag_start_pos
             self.watermark_position = new_pos
-            # 发射信号，传递预览坐标
-            self.watermark_moved.emit(new_pos.x(), new_pos.y())
+            # 发射信号，传递预览坐标（减去偏移量后的图片坐标）
+            image_x = new_pos.x() - self.image_offset.x()
+            image_y = new_pos.y() - self.image_offset.y()
+            self.watermark_moved.emit(image_x, image_y)
         else:
             # 鼠标悬停时检查是否在水印区域
             if self.watermark_rect.contains(event.pos()):
@@ -668,6 +689,15 @@ class MainWindow(QMainWindow):
             scale_factor = pixmap.width() / result.width
             self.preview_label.set_scale_factor(scale_factor)
             
+            # 计算图片在预览区域中的偏移量
+            label_width = self.preview_label.width()
+            label_height = self.preview_label.height()
+            pixmap_width = pixmap.width()
+            pixmap_height = pixmap.height()
+            offset_x = max(0, (label_width - pixmap_width) // 2)
+            offset_y = max(0, (label_height - pixmap_height) // 2)
+            self.preview_label.set_image_offset(QPoint(offset_x, offset_y))
+            
             # 计算水印区域（用于拖拽检测）
             watermark_size = self.get_watermark_size()
             if watermark_size:
@@ -678,15 +708,16 @@ class MainWindow(QMainWindow):
                 
                 # 增加一些边距，确保整个水印区域都可以拖拽
                 padding = 10
+                # 加上图片偏移量，使拖拽区域和显示的水印位置匹配
                 self.preview_label.set_watermark_rect(
-                    QRect(scaled_x - scaled_w // 2 - padding, 
-                          scaled_y - scaled_h // 2 - padding, 
+                    QRect(offset_x + scaled_x - scaled_w // 2 - padding, 
+                          offset_y + scaled_y - scaled_h // 2 - padding, 
                           scaled_w + padding * 2, 
                           scaled_h + padding * 2)
                 )
                 # 只在非拖拽状态下更新水印位置
                 if not keep_drag_position:
-                    self.preview_label.set_watermark_position(scaled_x, scaled_y)
+                    self.preview_label.set_watermark_position(offset_x + scaled_x, offset_y + scaled_y)
             
         except Exception as e:
             print(f"预览失败: {e}")
