@@ -120,9 +120,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(left_panel)
         splitter.addWidget(center_panel)
         splitter.addWidget(right_panel)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 3)
-        splitter.setStretchFactor(2, 1)
+        splitter.setStretchFactor(0, 1)  # 左侧图片列表
+        splitter.setStretchFactor(1, 2)  # 中间预览区域（缩小）
+        splitter.setStretchFactor(2, 2)  # 右侧功能区（扩大）
         
         main_layout.addWidget(splitter)
     
@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         # 预览标签（可拖拽）
         self.preview_label = DraggableImageLabel()
         self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setMinimumSize(800, 600)
+        self.preview_label.setMinimumSize(600, 500)
         self.preview_label.setStyleSheet("background-color: #f0f0f0; border: 1px solid #ccc;")
         self.preview_label.setText("请导入图片")
         self.preview_label.watermark_moved.connect(self.on_watermark_dragged)
