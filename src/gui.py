@@ -130,6 +130,9 @@ class MainWindow(QMainWindow):
         # 加载配置
         self.load_config_to_ui()
         
+        # 设置初始显示状态（默认显示文本水印）
+        self.on_watermark_type_changed(0)
+        
     def init_ui(self):
         """初始化UI"""
         central_widget = QWidget()
@@ -373,14 +376,37 @@ class MainWindow(QMainWindow):
         quality_layout.addWidget(self.jpeg_quality_value_label)
         export_layout.addLayout(quality_layout)
         
-        export_layout.addWidget(QLabel("文件名前缀:"))
-        self.prefix_input = QLineEdit()
-        export_layout.addWidget(self.prefix_input)
+        # 输出文件夹
+        export_layout.addWidget(QLabel("输出文件夹:"))
+        folder_layout = QHBoxLayout()
+        self.output_folder_input = QLineEdit()
+        self.output_folder_input.setPlaceholderText("请选择输出文件夹")
+        self.output_folder_input.setReadOnly(True)
+        folder_layout.addWidget(self.output_folder_input)
         
-        export_layout.addWidget(QLabel("文件名后缀:"))
-        self.suffix_input = QLineEdit()
-        self.suffix_input.setText("_watermarked")
-        export_layout.addWidget(self.suffix_input)
+        choose_folder_btn = QPushButton("浏览...")
+        choose_folder_btn.setFixedWidth(80)
+        choose_folder_btn.clicked.connect(self.choose_output_folder)
+        folder_layout.addWidget(choose_folder_btn)
+        export_layout.addLayout(folder_layout)
+        
+        # 文件命名规则
+        export_layout.addWidget(QLabel("文件命名规则:"))
+        naming_layout = QHBoxLayout()
+        self.naming_rule_combo = QComboBox()
+        self.naming_rule_combo.addItems(["保留原文件名", "添加前缀", "添加后缀"])
+        self.naming_rule_combo.setCurrentIndex(2)  # 默认选择添加后缀
+        self.naming_rule_combo.currentIndexChanged.connect(self.on_naming_rule_changed)
+        naming_layout.addWidget(self.naming_rule_combo)
+        
+        self.naming_input = QLineEdit()
+        self.naming_input.setText("_watermarked")
+        self.naming_input.setPlaceholderText("输入前缀或后缀")
+        naming_layout.addWidget(self.naming_input)
+        export_layout.addLayout(naming_layout)
+        
+        # 默认禁止导出到原文件夹
+        self.prevent_overwrite = True
         
         export_group.setLayout(export_layout)
         layout.addWidget(export_group)
@@ -434,7 +460,35 @@ class MainWindow(QMainWindow):
             self.text_group.setVisible(False)
             self.image_group.setVisible(True)
             self.current_config['watermark_type'] = 'image'
-        self.update_preview()
+        
+        # 只在已有图片时更新预览
+        if self.current_image_index >= 0:
+            self.update_preview()
+    
+    def on_naming_rule_changed(self, index):
+        """文件命名规则改变"""
+        if index == 0:  # 保留原文件名
+            self.naming_input.setEnabled(False)
+            self.naming_input.setPlaceholderText(""保留原文件名")
+        elif index == 1:  # 添加前缀
+            self.naming_input.setEnabled(True)
+            self.naming_input.setPlaceholderText("输入前缀")
+        else:  # 添加后缀
+            self.naming_input.setEnabled(True)
+            self.naming_input.setPlaceholderText("输入后缀")
+    
+    def choose_output_folder(self):
+        """选择输出文件夹"""
+        folder = QFileDialog.getExistingDirectory(self, "选择输出文件夹")
+        if folder:
+            # 检查是否与原文件夹相同
+            if self.prevent_overwrite and self.image_files:
+                source_dirs = set(os.path.dirname(f[0]) for f in self.image_files)
+                if folder in source_dirs:
+                    QMessageBox.warning(self, "警告", "为防止覆盖原图，不能导出到原文件夹！")
+                    return
+            
+            self.output_folder_input.setText(folder)
     
     def choose_color(self):
         """选择颜色"""
@@ -788,21 +842,23 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "警告", "没有图片可导出")
             return
         
-        output_dir = QFileDialog.getExistingDirectory(self, "选择输出文件夹")
+        # 检查是否设置了输出文件夹
+        output_dir = self.output_folder_input.text()
         if not output_dir:
+            QMessageBox.warning(self, "警告", "请先选择输出文件夹")
             return
         
-        # 检查是否与原文件夹相同
+        # 再次检查是否与原文件夹相同
         source_dirs = set(os.path.dirname(f[0]) for f in self.image_files)
         if output_dir in source_dirs:
-            QMessageBox.warning(self, "警告", "为防止覆盖原图，不能导出到原文件夹")
+            QMessageBox.warning(self, "警告", "为防止覆盖原图，不能导出到原文件夹！")
             return
         
         # 获取导出参数
         output_format = self.output_format_combo.currentText()
         jpeg_quality = self.jpeg_quality_slider.value()
-        prefix = self.prefix_input.text()
-        suffix = self.suffix_input.text()
+        naming_rule = self.naming_rule_combo.currentIndex()
+        naming_text = self.naming_input.text()
         
         success_count = 0
         for idx, (file_path, base_image) in enumerate(self.image_files):
@@ -851,7 +907,15 @@ class MainWindow(QMainWindow):
                 # 生成输出文件名
                 filename = os.path.basename(file_path)
                 name, ext = os.path.splitext(filename)
-                new_filename = f"{prefix}{name}{suffix}.{output_format.lower()}"
+                
+                # 根据命名规则生成新文件名
+                if naming_rule == 0:  # 保留原文件名
+                    new_filename = f"{name}.{output_format.lower()}"
+                elif naming_rule == 1:  # 添加前缀
+                    new_filename = f"{naming_text}{name}.{output_format.lower()}"
+                else:  # 添加后缀
+                    new_filename = f"{name}{naming_text}.{output_format.lower()}"
+                
                 output_path = os.path.join(output_dir, new_filename)
                 
                 # 导出
@@ -877,12 +941,21 @@ class MainWindow(QMainWindow):
         else:
             watermark_position = self.current_config['position']
         
-        # 选择保存位置
+        # 生成默认文件名
         output_format = self.output_format_combo.currentText()
-        default_name = os.path.splitext(os.path.basename(file_path))[0]
-        prefix = self.prefix_input.text()
-        suffix = self.suffix_input.text()
-        default_name = f"{prefix}{default_name}{suffix}.{output_format.lower()}"
+        filename = os.path.basename(file_path)
+        name, ext = os.path.splitext(filename)
+        naming_rule = self.naming_rule_combo.currentIndex()
+        naming_text = self.naming_input.text()
+        
+        if naming_rule == 0:  # 保留原文件名
+            default_name = f"{name}.{output_format.lower()}"
+        elif naming_rule == 1:  # 添加前缀
+            default_name = f"{naming_text}{name}.{output_format.lower()}"
+        else:  # 添加后缀
+            default_name = f"{name}{naming_text}.{output_format.lower()}"
+        
+        # 选择保存位置
         
         save_path, _ = QFileDialog.getSaveFileName(
             self, "保存图片", default_name, 
@@ -997,8 +1070,9 @@ class MainWindow(QMainWindow):
             'scale': self.scale_slider.value() / 100.0,
             'output_format': self.output_format_combo.currentText(),
             'jpeg_quality': self.jpeg_quality_slider.value(),
-            'output_prefix': self.prefix_input.text(),
-            'output_suffix': self.suffix_input.text(),
+            'output_folder': self.output_folder_input.text(),
+            'naming_rule': self.naming_rule_combo.currentIndex(),
+            'naming_text': self.naming_input.text(),
         }
         return config
     
@@ -1034,8 +1108,10 @@ class MainWindow(QMainWindow):
         # 导出设置
         self.output_format_combo.setCurrentText(self.current_config.get('output_format', 'PNG'))
         self.jpeg_quality_slider.setValue(self.current_config.get('jpeg_quality', 95))
-        self.prefix_input.setText(self.current_config.get('output_prefix', ''))
-        self.suffix_input.setText(self.current_config.get('output_suffix', '_watermarked'))
+        self.output_folder_input.setText(self.current_config.get('output_folder', ''))
+        self.naming_rule_combo.setCurrentIndex(self.current_config.get('naming_rule', 2))
+        self.naming_input.setText(self.current_config.get('naming_text', '_watermarked'))
+        self.on_naming_rule_changed(self.naming_rule_combo.currentIndex())
     
     def closeEvent(self, event):
         """关闭事件"""
