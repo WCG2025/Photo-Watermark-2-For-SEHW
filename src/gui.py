@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QComboBox, QListWidget, QFileDialog, QGroupBox,
                                QColorDialog, QMessageBox, QInputDialog, QSplitter,
                                QScrollArea, QListWidgetItem)
-from PySide6.QtCore import Qt, Signal, QPoint, QRect
-from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor
+from PySide6.QtCore import Qt, Signal, QPoint, QRect, QSize
+from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor, QIcon
 from PIL import Image
 import os
 
@@ -30,6 +30,7 @@ class DraggableImageLabel(QLabel):
         self.watermark_position = QPoint(100, 100)
         self.watermark_rect = QRect()
         self.preview_image = None
+        self.scale_factor = 1.0  # 预览图与原图的缩放比例
         
     def set_preview_image(self, pixmap):
         """设置预览图片"""
@@ -44,6 +45,10 @@ class DraggableImageLabel(QLabel):
         """设置水印位置"""
         self.watermark_position = QPoint(x, y)
     
+    def set_scale_factor(self, factor):
+        """设置缩放因子"""
+        self.scale_factor = factor
+    
     def mousePressEvent(self, event):
         """鼠标按下事件"""
         if event.button() == Qt.LeftButton:
@@ -56,9 +61,10 @@ class DraggableImageLabel(QLabel):
     def mouseMoveEvent(self, event):
         """鼠标移动事件"""
         if self.dragging:
-            # 拖拽水印
+            # 拖拽水印 - 计算新位置
             new_pos = event.pos() - self.drag_start_pos
             self.watermark_position = new_pos
+            # 发射信号，传递预览坐标
             self.watermark_moved.emit(new_pos.x(), new_pos.y())
         else:
             # 鼠标悬停时检查是否在水印区域
@@ -138,6 +144,8 @@ class MainWindow(QMainWindow):
         
         # 图片列表
         self.image_list = QListWidget()
+        self.image_list.setIconSize(QSize(80, 80))  # 设置缩略图大小
+        self.image_list.setResizeMode(QListWidget.Adjust)
         self.image_list.currentRowChanged.connect(self.on_image_selected)
         layout.addWidget(self.image_list)
         
@@ -445,7 +453,20 @@ class MainWindow(QMainWindow):
             try:
                 img = Image.open(file_path)
                 self.image_files.append((file_path, img))
-                self.image_list.addItem(os.path.basename(file_path))
+                
+                # 创建缩略图
+                thumbnail = img.copy()
+                thumbnail.thumbnail((80, 80), Image.Resampling.LANCZOS)
+                
+                # 转换为QPixmap
+                thumbnail_rgb = thumbnail.convert('RGB')
+                data = thumbnail_rgb.tobytes("raw", "RGB")
+                qimage = QImage(data, thumbnail_rgb.width, thumbnail_rgb.height, QImage.Format_RGB888)
+                pixmap = QPixmap.fromImage(qimage)
+                
+                # 创建列表项并设置图标
+                item = QListWidgetItem(QIcon(pixmap), os.path.basename(file_path))
+                self.image_list.addItem(item)
             except Exception as e:
                 print(f"无法加载图片 {file_path}: {e}")
         
@@ -515,10 +536,19 @@ class MainWindow(QMainWindow):
     
     def on_watermark_dragged(self, x, y):
         """水印拖拽事件"""
-        self.current_config['position'] = [x, y]
-        self.update_preview()
+        if self.current_image_index < 0:
+            return
+        
+        # 获取缩放因子，将预览坐标转换为原始图片坐标
+        scale_factor = self.preview_label.scale_factor
+        if scale_factor > 0:
+            original_x = int(x / scale_factor)
+            original_y = int(y / scale_factor)
+            self.current_config['position'] = [original_x, original_y]
+            # 更新预览，但不重新计算水印位置
+            self.update_preview(keep_drag_position=True)
     
-    def update_preview(self):
+    def update_preview(self, keep_drag_position=False):
         """更新预览"""
         if self.current_image_index < 0 or self.current_image_index >= len(self.image_files):
             return
@@ -568,8 +598,11 @@ class MainWindow(QMainWindow):
             
             self.preview_label.set_preview_image(pixmap)
             
-            # 计算水印区域（用于拖拽检测）
+            # 计算缩放因子
             scale_factor = pixmap.width() / result.width
+            self.preview_label.set_scale_factor(scale_factor)
+            
+            # 计算水印区域（用于拖拽检测）
             watermark_size = self.get_watermark_size()
             if watermark_size:
                 scaled_x = int(self.current_config['position'][0] * scale_factor)
@@ -579,7 +612,9 @@ class MainWindow(QMainWindow):
                 self.preview_label.set_watermark_rect(
                     QRect(scaled_x - scaled_w // 2, scaled_y - scaled_h // 2, scaled_w, scaled_h)
                 )
-                self.preview_label.set_watermark_position(scaled_x, scaled_y)
+                # 只在非拖拽状态下更新水印位置
+                if not keep_drag_position:
+                    self.preview_label.set_watermark_position(scaled_x, scaled_y)
             
         except Exception as e:
             print(f"预览失败: {e}")
