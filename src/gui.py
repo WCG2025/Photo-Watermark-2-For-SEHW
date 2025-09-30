@@ -260,6 +260,11 @@ class MainWindow(QMainWindow):
         self.watermark_image_btn = QPushButton("选择水印图片")
         self.watermark_image_btn.clicked.connect(self.choose_watermark_image)
         image_btn_layout.addWidget(self.watermark_image_btn)
+        
+        clear_watermark_btn = QPushButton("清除水印")
+        clear_watermark_btn.clicked.connect(self.clear_watermark_image)
+        image_btn_layout.addWidget(clear_watermark_btn)
+        
         image_layout.addLayout(image_btn_layout)
         
         self.watermark_image_label = QLabel("未选择")
@@ -431,6 +436,13 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 QMessageBox.warning(self, "错误", f"无法加载水印图片: {e}")
     
+    def clear_watermark_image(self):
+        """清除图片水印"""
+        self.watermark_image = None
+        self.current_config['watermark_image_path'] = ''
+        self.watermark_image_label.setText("未选择")
+        self.update_preview()
+    
     def import_images(self):
         """导入图片"""
         file_paths, _ = QFileDialog.getOpenFileNames(
@@ -557,19 +569,37 @@ class MainWindow(QMainWindow):
         self.update_preview()
     
     def get_watermark_size(self):
-        """获取水印尺寸"""
+        """获取水印尺寸（考虑旋转后的尺寸）"""
+        import math
+        
+        rotation = self.rotation_slider.value()
+        
         if self.current_config['watermark_type'] == 'text':
             # 使用缓存的文本水印图片
             if self.text_watermark_image:
-                return (self.text_watermark_image.width, self.text_watermark_image.height)
-            return None
+                width = self.text_watermark_image.width
+                height = self.text_watermark_image.height
+            else:
+                return None
         else:
             # 图片水印
             if self.watermark_image:
                 scale = self.scale_slider.value() / 100.0
-                return (int(self.watermark_image.width * scale), 
-                       int(self.watermark_image.height * scale))
-        return None
+                width = int(self.watermark_image.width * scale)
+                height = int(self.watermark_image.height * scale)
+            else:
+                return None
+        
+        # 计算旋转后的边界框尺寸
+        if rotation != 0:
+            # 转换为弧度
+            angle_rad = math.radians(abs(rotation))
+            # 旋转后的宽高
+            rotated_width = abs(width * math.cos(angle_rad)) + abs(height * math.sin(angle_rad))
+            rotated_height = abs(width * math.sin(angle_rad)) + abs(height * math.cos(angle_rad))
+            return (int(rotated_width), int(rotated_height))
+        
+        return (width, height)
     
     def on_watermark_dragged(self, x, y):
         """水印拖拽事件"""
@@ -645,8 +675,14 @@ class MainWindow(QMainWindow):
                 scaled_y = int(self.current_config['position'][1] * scale_factor)
                 scaled_w = int(watermark_size[0] * scale_factor)
                 scaled_h = int(watermark_size[1] * scale_factor)
+                
+                # 增加一些边距，确保整个水印区域都可以拖拽
+                padding = 10
                 self.preview_label.set_watermark_rect(
-                    QRect(scaled_x - scaled_w // 2, scaled_y - scaled_h // 2, scaled_w, scaled_h)
+                    QRect(scaled_x - scaled_w // 2 - padding, 
+                          scaled_y - scaled_h // 2 - padding, 
+                          scaled_w + padding * 2, 
+                          scaled_h + padding * 2)
                 )
                 # 只在非拖拽状态下更新水印位置
                 if not keep_drag_position:
