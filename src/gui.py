@@ -98,6 +98,8 @@ class MainWindow(QMainWindow):
         
         # 水印图片缓存
         self.watermark_image = None
+        # 文本水印转换的图片缓存
+        self.text_watermark_image = None
         
         # 初始化UI
         self.init_ui()
@@ -159,6 +161,10 @@ class MainWindow(QMainWindow):
         import_folder_btn = QPushButton("导入文件夹")
         import_folder_btn.clicked.connect(self.import_folder)
         btn_layout.addWidget(import_folder_btn)
+        
+        remove_btn = QPushButton("删除选中")
+        remove_btn.clicked.connect(self.remove_selected_image)
+        btn_layout.addWidget(remove_btn)
         
         clear_btn = QPushButton("清空列表")
         clear_btn.clicked.connect(self.clear_images)
@@ -223,14 +229,14 @@ class MainWindow(QMainWindow):
         
         text_layout.addWidget(QLabel("文本内容:"))
         self.text_input = QLineEdit()
-        self.text_input.textChanged.connect(self.update_preview)
+        self.text_input.textChanged.connect(self.on_text_params_changed)
         text_layout.addWidget(self.text_input)
         
         text_layout.addWidget(QLabel("字体大小:"))
         self.font_size_spin = QSpinBox()
         self.font_size_spin.setRange(10, 200)
         self.font_size_spin.setValue(48)
-        self.font_size_spin.valueChanged.connect(self.update_preview)
+        self.font_size_spin.valueChanged.connect(self.on_text_params_changed)
         text_layout.addWidget(self.font_size_spin)
         
         color_layout = QHBoxLayout()
@@ -402,7 +408,7 @@ class MainWindow(QMainWindow):
         if color.isValid():
             self.current_config['color'] = [color.red(), color.green(), color.blue(), color.alpha()]
             self.update_color_button()
-            self.update_preview()
+            self.on_text_params_changed()
     
     def update_color_button(self):
         """更新颜色按钮显示"""
@@ -474,6 +480,26 @@ class MainWindow(QMainWindow):
         if self.current_image_index == -1 and len(self.image_files) > 0:
             self.image_list.setCurrentRow(0)
     
+    def remove_selected_image(self):
+        """删除选中的图片"""
+        current_row = self.image_list.currentRow()
+        if current_row >= 0:
+            # 删除图片文件和列表项
+            self.image_files.pop(current_row)
+            self.image_list.takeItem(current_row)
+            
+            # 更新索引
+            if len(self.image_files) == 0:
+                self.current_image_index = -1
+                self.preview_label.clear()
+                self.preview_label.setText("请导入图片")
+            elif current_row >= len(self.image_files):
+                # 如果删除的是最后一张，选中新的最后一张
+                self.image_list.setCurrentRow(len(self.image_files) - 1)
+            else:
+                # 选中下一张
+                self.image_list.setCurrentRow(current_row)
+    
     def clear_images(self):
         """清空图片列表"""
         self.image_files.clear()
@@ -515,19 +541,30 @@ class MainWindow(QMainWindow):
             self.current_config['position'] = list(position)
             self.update_preview()
     
-    def get_watermark_size(self):
-        """获取水印尺寸"""
-        if self.current_config['watermark_type'] == 'text':
-            text = self.text_input.text()
-            if not text:
-                return None
-            text_image = WatermarkProcessor.text_to_image(
+    def on_text_params_changed(self):
+        """文本参数改变时，重新生成文本水印图片"""
+        text = self.text_input.text()
+        if not text:
+            self.text_watermark_image = None
+        else:
+            # 将文本转换为图片
+            self.text_watermark_image = WatermarkProcessor.text_to_image(
                 text,
                 self.font_size_spin.value(),
                 tuple(self.current_config['color'])
             )
-            return (text_image.width, text_image.height)
+        # 更新预览
+        self.update_preview()
+    
+    def get_watermark_size(self):
+        """获取水印尺寸"""
+        if self.current_config['watermark_type'] == 'text':
+            # 使用缓存的文本水印图片
+            if self.text_watermark_image:
+                return (self.text_watermark_image.width, self.text_watermark_image.height)
+            return None
         else:
+            # 图片水印
             if self.watermark_image:
                 scale = self.scale_slider.value() / 100.0
                 return (int(self.watermark_image.width * scale), 
@@ -556,21 +593,20 @@ class MainWindow(QMainWindow):
         file_path, base_image = self.image_files[self.current_image_index]
         
         try:
-            # 应用水印
+            # 应用水印 - 统一使用图片水印方法
             if self.current_config['watermark_type'] == 'text':
-                text = self.text_input.text()
-                if not text:
-                    result = base_image.copy()
-                else:
-                    result = WatermarkProcessor.apply_text_watermark(
+                # 文本水印：使用缓存的文本图片
+                if self.text_watermark_image:
+                    result = WatermarkProcessor.apply_image_watermark(
                         base_image,
-                        text,
+                        self.text_watermark_image,
                         tuple(self.current_config['position']),
-                        self.font_size_spin.value(),
-                        tuple(self.current_config['color']),
                         self.opacity_slider.value(),
-                        self.rotation_slider.value()
+                        self.rotation_slider.value(),
+                        scale=1.0  # 文本水印不需要额外缩放
                     )
+                else:
+                    result = base_image.copy()
             else:  # 图片水印
                 if self.watermark_image:
                     result = WatermarkProcessor.apply_image_watermark(
@@ -644,22 +680,22 @@ class MainWindow(QMainWindow):
         success_count = 0
         for file_path, base_image in self.image_files:
             try:
-                # 应用水印
+                # 应用水印 - 统一使用图片水印方法
                 if self.current_config['watermark_type'] == 'text':
-                    text = self.text_input.text()
-                    if text:
-                        result = WatermarkProcessor.apply_text_watermark(
+                    # 文本水印：使用缓存的文本图片
+                    if self.text_watermark_image:
+                        result = WatermarkProcessor.apply_image_watermark(
                             base_image,
-                            text,
+                            self.text_watermark_image,
                             tuple(self.current_config['position']),
-                            self.font_size_spin.value(),
-                            tuple(self.current_config['color']),
                             self.opacity_slider.value(),
-                            self.rotation_slider.value()
+                            self.rotation_slider.value(),
+                            scale=1.0
                         )
                     else:
                         result = base_image.copy()
                 else:
+                    # 图片水印
                     if self.watermark_image:
                         result = WatermarkProcessor.apply_image_watermark(
                             base_image,
@@ -770,6 +806,8 @@ class MainWindow(QMainWindow):
         self.text_input.setText(self.current_config.get('text', '水印文本'))
         self.font_size_spin.setValue(self.current_config.get('font_size', 48))
         self.update_color_button()
+        # 生成文本水印图片
+        self.on_text_params_changed()
         
         # 图片水印
         watermark_path = self.current_config.get('watermark_image_path', '')
