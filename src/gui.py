@@ -116,6 +116,8 @@ class MainWindow(QMainWindow):
         # 图片列表
         self.image_files = []  # [(file_path, PIL.Image), ...]
         self.current_image_index = -1
+        # 每张图片的水印位置（索引 -> [x, y]）
+        self.image_watermark_positions = {}
         
         # 水印图片缓存
         self.watermark_image = None
@@ -405,6 +407,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(template_group)
         
         # 导出按钮
+        # 导出按钮
+        export_current_btn = QPushButton("导出当前图片")
+        export_current_btn.setStyleSheet("font-size: 14px; padding: 8px;")
+        export_current_btn.clicked.connect(self.export_current_image)
+        layout.addWidget(export_current_btn)
+        
         export_btn = QPushButton("批量导出")
         export_btn.setStyleSheet("font-size: 14px; font-weight: bold; padding: 10px;")
         export_btn.clicked.connect(self.export_images)
@@ -491,7 +499,22 @@ class MainWindow(QMainWindow):
         for file_path in file_paths:
             try:
                 img = Image.open(file_path)
+                new_index = len(self.image_files)
                 self.image_files.append((file_path, img))
+                
+                # 为新图片设置默认水印位置（左上角）
+                watermark_size = self.get_watermark_size()
+                if watermark_size:
+                    # 计算左上角位置
+                    margin = 20
+                    default_x = margin + watermark_size[0] // 2
+                    default_y = margin + watermark_size[1] // 2
+                else:
+                    # 如果没有水印，使用默认位置
+                    default_x = 100
+                    default_y = 100
+                
+                self.image_watermark_positions[new_index] = [default_x, default_y]
                 
                 # 创建缩略图
                 thumbnail = img.copy()
@@ -521,6 +544,17 @@ class MainWindow(QMainWindow):
             self.image_files.pop(current_row)
             self.image_list.takeItem(current_row)
             
+            # 重新构建水印位置字典（索引变化）
+            new_positions = {}
+            for idx in range(len(self.image_files)):
+                if idx < current_row:
+                    # 删除位置之前的保持不变
+                    new_positions[idx] = self.image_watermark_positions.get(idx, [100, 100])
+                else:
+                    # 删除位置之后的索引前移
+                    new_positions[idx] = self.image_watermark_positions.get(idx + 1, [100, 100])
+            self.image_watermark_positions = new_positions
+            
             # 更新索引
             if len(self.image_files) == 0:
                 self.current_image_index = -1
@@ -537,6 +571,7 @@ class MainWindow(QMainWindow):
         """清空图片列表"""
         self.image_files.clear()
         self.image_list.clear()
+        self.image_watermark_positions.clear()
         self.current_image_index = -1
         self.preview_label.clear()
         self.preview_label.setText("请导入图片")
@@ -544,7 +579,30 @@ class MainWindow(QMainWindow):
     def on_image_selected(self, index):
         """图片选择改变"""
         if index >= 0 and index < len(self.image_files):
+            # 保存当前图片的水印位置
+            if self.current_image_index >= 0:
+                self.image_watermark_positions[self.current_image_index] = self.current_config['position'].copy()
+            
+            # 切换到新图片
             self.current_image_index = index
+            
+            # 加载新图片的水印位置
+            if index in self.image_watermark_positions:
+                self.current_config['position'] = self.image_watermark_positions[index].copy()
+            else:
+                # 如果没有保存的位置，使用左上角默认位置
+                watermark_size = self.get_watermark_size()
+                base_image = self.image_files[index][1]
+                if watermark_size:
+                    margin = 20
+                    default_x = margin + watermark_size[0] // 2
+                    default_y = margin + watermark_size[1] // 2
+                else:
+                    default_x = 100
+                    default_y = 100
+                self.current_config['position'] = [default_x, default_y]
+                self.image_watermark_positions[index] = [default_x, default_y]
+            
             self.update_preview()
     
     def apply_preset_position(self):
@@ -633,6 +691,8 @@ class MainWindow(QMainWindow):
             original_x = int(x / scale_factor)
             original_y = int(y / scale_factor)
             self.current_config['position'] = [original_x, original_y]
+            # 保存当前图片的水印位置
+            self.image_watermark_positions[self.current_image_index] = [original_x, original_y]
             # 更新预览，但不重新计算水印位置
             self.update_preview(keep_drag_position=True)
     
@@ -745,8 +805,21 @@ class MainWindow(QMainWindow):
         suffix = self.suffix_input.text()
         
         success_count = 0
-        for file_path, base_image in self.image_files:
+        for idx, (file_path, base_image) in enumerate(self.image_files):
             try:
+                # 获取该图片的水印位置
+                if idx in self.image_watermark_positions:
+                    watermark_position = self.image_watermark_positions[idx]
+                else:
+                    # 如果没有保存的位置，使用左上角
+                    watermark_size = self.get_watermark_size()
+                    if watermark_size:
+                        margin = 20
+                        watermark_position = [margin + watermark_size[0] // 2, 
+                                            margin + watermark_size[1] // 2]
+                    else:
+                        watermark_position = [100, 100]
+                
                 # 应用水印 - 统一使用图片水印方法
                 if self.current_config['watermark_type'] == 'text':
                     # 文本水印：使用缓存的文本图片
@@ -754,7 +827,7 @@ class MainWindow(QMainWindow):
                         result = WatermarkProcessor.apply_image_watermark(
                             base_image,
                             self.text_watermark_image,
-                            tuple(self.current_config['position']),
+                            tuple(watermark_position),
                             self.opacity_slider.value(),
                             self.rotation_slider.value(),
                             scale=1.0
@@ -767,7 +840,7 @@ class MainWindow(QMainWindow):
                         result = WatermarkProcessor.apply_image_watermark(
                             base_image,
                             self.watermark_image,
-                            tuple(self.current_config['position']),
+                            tuple(watermark_position),
                             self.opacity_slider.value(),
                             self.rotation_slider.value(),
                             self.scale_slider.value() / 100.0
@@ -789,6 +862,74 @@ class MainWindow(QMainWindow):
                 print(f"导出失败 {file_path}: {e}")
         
         QMessageBox.information(self, "完成", f"成功导出 {success_count}/{len(self.image_files)} 张图片")
+    
+    def export_current_image(self):
+        """导出当前图片"""
+        if self.current_image_index < 0:
+            QMessageBox.warning(self, "警告", "请先选择一张图片")
+            return
+        
+        file_path, base_image = self.image_files[self.current_image_index]
+        
+        # 获取当前图片的水印位置
+        if self.current_image_index in self.image_watermark_positions:
+            watermark_position = self.image_watermark_positions[self.current_image_index]
+        else:
+            watermark_position = self.current_config['position']
+        
+        # 选择保存位置
+        output_format = self.output_format_combo.currentText()
+        default_name = os.path.splitext(os.path.basename(file_path))[0]
+        prefix = self.prefix_input.text()
+        suffix = self.suffix_input.text()
+        default_name = f"{prefix}{default_name}{suffix}.{output_format.lower()}"
+        
+        save_path, _ = QFileDialog.getSaveFileName(
+            self, "保存图片", default_name, 
+            f"{output_format}文件 (*.{output_format.lower()});;All Files (*)"
+        )
+        
+        if not save_path:
+            return
+        
+        try:
+            # 应用水印 - 统一使用图片水印方法
+            if self.current_config['watermark_type'] == 'text':
+                # 文本水印：使用缓存的文本图片
+                if self.text_watermark_image:
+                    result = WatermarkProcessor.apply_image_watermark(
+                        base_image,
+                        self.text_watermark_image,
+                        tuple(watermark_position),
+                        self.opacity_slider.value(),
+                        self.rotation_slider.value(),
+                        scale=1.0
+                    )
+                else:
+                    result = base_image.copy()
+            else:
+                # 图片水印
+                if self.watermark_image:
+                    result = WatermarkProcessor.apply_image_watermark(
+                        base_image,
+                        self.watermark_image,
+                        tuple(watermark_position),
+                        self.opacity_slider.value(),
+                        self.rotation_slider.value(),
+                        self.scale_slider.value() / 100.0
+                    )
+                else:
+                    result = base_image.copy()
+            
+            # 导出
+            jpeg_quality = self.jpeg_quality_slider.value()
+            if ImageExporter.export_image(result, save_path, output_format, jpeg_quality):
+                QMessageBox.information(self, "成功", f"图片已保存到：\n{save_path}")
+            else:
+                QMessageBox.warning(self, "错误", "导出失败")
+                
+        except Exception as e:
+            QMessageBox.warning(self, "错误", f"导出失败: {e}")
     
     def save_template(self):
         """保存模板"""
