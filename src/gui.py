@@ -469,7 +469,7 @@ class MainWindow(QMainWindow):
         """文件命名规则改变"""
         if index == 0:  # 保留原文件名
             self.naming_input.setEnabled(False)
-            self.naming_input.setPlaceholderText(""保留原文件名")
+            self.naming_input.setPlaceholderText("保留原文件名")
         elif index == 1:  # 添加前缀
             self.naming_input.setEnabled(True)
             self.naming_input.setPlaceholderText("输入前缀")
