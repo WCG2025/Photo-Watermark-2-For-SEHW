@@ -933,7 +933,19 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "警告", "请先选择一张图片")
             return
         
+        # 检查是否设置了输出文件夹
+        output_dir = self.output_folder_input.text()
+        if not output_dir:
+            QMessageBox.warning(self, "警告", "请先选择输出文件夹")
+            return
+        
         file_path, base_image = self.image_files[self.current_image_index]
+        
+        # 检查是否与原文件夹相同
+        source_dir = os.path.dirname(file_path)
+        if output_dir == source_dir:
+            QMessageBox.warning(self, "警告", "为防止覆盖原图，不能导出到原文件夹！")
+            return
         
         # 获取当前图片的水印位置
         if self.current_image_index in self.image_watermark_positions:
@@ -941,7 +953,7 @@ class MainWindow(QMainWindow):
         else:
             watermark_position = self.current_config['position']
         
-        # 生成默认文件名
+        # 生成输出文件名
         output_format = self.output_format_combo.currentText()
         filename = os.path.basename(file_path)
         name, ext = os.path.splitext(filename)
@@ -949,21 +961,14 @@ class MainWindow(QMainWindow):
         naming_text = self.naming_input.text()
         
         if naming_rule == 0:  # 保留原文件名
-            default_name = f"{name}.{output_format.lower()}"
+            new_filename = f"{name}.{output_format.lower()}"
         elif naming_rule == 1:  # 添加前缀
-            default_name = f"{naming_text}{name}.{output_format.lower()}"
+            new_filename = f"{naming_text}{name}.{output_format.lower()}"
         else:  # 添加后缀
-            default_name = f"{name}{naming_text}.{output_format.lower()}"
+            new_filename = f"{name}{naming_text}.{output_format.lower()}"
         
-        # 选择保存位置
-        
-        save_path, _ = QFileDialog.getSaveFileName(
-            self, "保存图片", default_name, 
-            f"{output_format}文件 (*.{output_format.lower()});;All Files (*)"
-        )
-        
-        if not save_path:
-            return
+        # 生成完整输出路径
+        save_path = os.path.join(output_dir, new_filename)
         
         try:
             # 应用水印 - 统一使用图片水印方法
