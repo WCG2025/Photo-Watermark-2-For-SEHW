@@ -1,0 +1,764 @@
+"""
+GUI界面模块
+使用PySide6实现水印应用的图形界面
+"""
+
+from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+                               QPushButton, QLabel, QLineEdit, QSpinBox, QSlider,
+                               QComboBox, QListWidget, QFileDialog, QGroupBox,
+                               QColorDialog, QMessageBox, QInputDialog, QSplitter,
+                               QScrollArea, QListWidgetItem)
+from PySide6.QtCore import Qt, Signal, QPoint, QRect
+from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor
+from PIL import Image
+import os
+
+from watermark import WatermarkProcessor, ImageExporter
+from config_manager import ConfigManager
+
+
+class DraggableImageLabel(QLabel):
+    """可拖拽水印的图片标签"""
+    
+    watermark_moved = Signal(int, int)  # 水印移动信号
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.dragging = False
+        self.drag_start_pos = QPoint()
+        self.watermark_position = QPoint(100, 100)
+        self.watermark_rect = QRect()
+        self.preview_image = None
+        
+    def set_preview_image(self, pixmap):
+        """设置预览图片"""
+        self.preview_image = pixmap
+        self.setPixmap(pixmap)
+    
+    def set_watermark_rect(self, rect):
+        """设置水印矩形区域"""
+        self.watermark_rect = rect
+    
+    def set_watermark_position(self, x, y):
+        """设置水印位置"""
+        self.watermark_position = QPoint(x, y)
+    
+    def mousePressEvent(self, event):
+        """鼠标按下事件"""
+        if event.button() == Qt.LeftButton:
+            # 检查是否点击在水印区域
+            if self.watermark_rect.contains(event.pos()):
+                self.dragging = True
+                self.drag_start_pos = event.pos() - self.watermark_position
+                self.setCursor(QCursor(Qt.ClosedHandCursor))
+    
+    def mouseMoveEvent(self, event):
+        """鼠标移动事件"""
+        if self.dragging:
+            # 拖拽水印
+            new_pos = event.pos() - self.drag_start_pos
+            self.watermark_position = new_pos
+            self.watermark_moved.emit(new_pos.x(), new_pos.y())
+        else:
+            # 鼠标悬停时检查是否在水印区域
+            if self.watermark_rect.contains(event.pos()):
+                self.setCursor(QCursor(Qt.OpenHandCursor))
+            else:
+                self.setCursor(QCursor(Qt.ArrowCursor))
+    
+    def mouseReleaseEvent(self, event):
+        """鼠标释放事件"""
+        if event.button() == Qt.LeftButton and self.dragging:
+            self.dragging = False
+            self.setCursor(QCursor(Qt.OpenHandCursor))
+
+
+class MainWindow(QMainWindow):
+    """主窗口"""
+    
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("照片水印工具")
+        self.setGeometry(100, 100, 1400, 900)
+        
+        # 初始化配置管理器
+        self.config_manager = ConfigManager()
+        self.current_config = self.config_manager.load_last_config()
+        
+        # 图片列表
+        self.image_files = []  # [(file_path, PIL.Image), ...]
+        self.current_image_index = -1
+        
+        # 水印图片缓存
+        self.watermark_image = None
+        
+        # 初始化UI
+        self.init_ui()
+        
+        # 加载配置
+        self.load_config_to_ui()
+        
+    def init_ui(self):
+        """初始化UI"""
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        
+        main_layout = QHBoxLayout(central_widget)
+        
+        # 左侧：图片列表
+        left_panel = self.create_left_panel()
+        
+        # 中间：预览区域
+        center_panel = self.create_center_panel()
+        
+        # 右侧：参数设置
+        right_panel = self.create_right_panel()
+        
+        # 使用分割器
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.addWidget(left_panel)
+        splitter.addWidget(center_panel)
+        splitter.addWidget(right_panel)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(2, 1)
+        
+        main_layout.addWidget(splitter)
+    
+    def create_left_panel(self):
+        """创建左侧面板（图片列表）"""
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        
+        # 标题
+        title = QLabel("图片列表")
+        title.setStyleSheet("font-size: 14px; font-weight: bold;")
+        layout.addWidget(title)
+        
+        # 图片列表
+        self.image_list = QListWidget()
+        self.image_list.currentRowChanged.connect(self.on_image_selected)
+        layout.addWidget(self.image_list)
+        
+        # 按钮组
+        btn_layout = QVBoxLayout()
+        
+        import_btn = QPushButton("导入图片")
+        import_btn.clicked.connect(self.import_images)
+        btn_layout.addWidget(import_btn)
+        
+        import_folder_btn = QPushButton("导入文件夹")
+        import_folder_btn.clicked.connect(self.import_folder)
+        btn_layout.addWidget(import_folder_btn)
+        
+        clear_btn = QPushButton("清空列表")
+        clear_btn.clicked.connect(self.clear_images)
+        btn_layout.addWidget(clear_btn)
+        
+        layout.addLayout(btn_layout)
+        
+        return panel
+    
+    def create_center_panel(self):
+        """创建中间面板（预览区域）"""
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        
+        # 标题
+        title = QLabel("预览区域（可拖拽水印）")
+        title.setStyleSheet("font-size: 14px; font-weight: bold;")
+        layout.addWidget(title)
+        
+        # 滚动区域
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setAlignment(Qt.AlignCenter)
+        
+        # 预览标签（可拖拽）
+        self.preview_label = DraggableImageLabel()
+        self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setMinimumSize(800, 600)
+        self.preview_label.setStyleSheet("background-color: #f0f0f0; border: 1px solid #ccc;")
+        self.preview_label.setText("请导入图片")
+        self.preview_label.watermark_moved.connect(self.on_watermark_dragged)
+        
+        scroll_area.setWidget(self.preview_label)
+        layout.addWidget(scroll_area)
+        
+        return panel
+    
+    def create_right_panel(self):
+        """创建右侧面板（参数设置）"""
+        panel = QWidget()
+        main_layout = QVBoxLayout(panel)
+        
+        # 滚动区域
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll_widget = QWidget()
+        layout = QVBoxLayout(scroll_widget)
+        
+        # 水印类型
+        type_group = QGroupBox("水印类型")
+        type_layout = QVBoxLayout()
+        self.watermark_type_combo = QComboBox()
+        self.watermark_type_combo.addItems(["文本水印", "图片水印"])
+        self.watermark_type_combo.currentIndexChanged.connect(self.on_watermark_type_changed)
+        type_layout.addWidget(self.watermark_type_combo)
+        type_group.setLayout(type_layout)
+        layout.addWidget(type_group)
+        
+        # 文本水印设置
+        self.text_group = QGroupBox("文本设置")
+        text_layout = QVBoxLayout()
+        
+        text_layout.addWidget(QLabel("文本内容:"))
+        self.text_input = QLineEdit()
+        self.text_input.textChanged.connect(self.update_preview)
+        text_layout.addWidget(self.text_input)
+        
+        text_layout.addWidget(QLabel("字体大小:"))
+        self.font_size_spin = QSpinBox()
+        self.font_size_spin.setRange(10, 200)
+        self.font_size_spin.setValue(48)
+        self.font_size_spin.valueChanged.connect(self.update_preview)
+        text_layout.addWidget(self.font_size_spin)
+        
+        color_layout = QHBoxLayout()
+        color_layout.addWidget(QLabel("颜色:"))
+        self.color_btn = QPushButton()
+        self.color_btn.setFixedSize(50, 30)
+        self.color_btn.clicked.connect(self.choose_color)
+        self.update_color_button()
+        color_layout.addWidget(self.color_btn)
+        color_layout.addStretch()
+        text_layout.addLayout(color_layout)
+        
+        self.text_group.setLayout(text_layout)
+        layout.addWidget(self.text_group)
+        
+        # 图片水印设置
+        self.image_group = QGroupBox("图片水印设置")
+        image_layout = QVBoxLayout()
+        
+        image_btn_layout = QHBoxLayout()
+        self.watermark_image_btn = QPushButton("选择水印图片")
+        self.watermark_image_btn.clicked.connect(self.choose_watermark_image)
+        image_btn_layout.addWidget(self.watermark_image_btn)
+        image_layout.addLayout(image_btn_layout)
+        
+        self.watermark_image_label = QLabel("未选择")
+        self.watermark_image_label.setWordWrap(True)
+        image_layout.addWidget(self.watermark_image_label)
+        
+        image_layout.addWidget(QLabel("缩放:"))
+        scale_layout = QHBoxLayout()
+        self.scale_slider = QSlider(Qt.Horizontal)
+        self.scale_slider.setRange(10, 200)
+        self.scale_slider.setValue(100)
+        self.scale_slider.valueChanged.connect(self.update_preview)
+        self.scale_value_label = QLabel("100%")
+        self.scale_slider.valueChanged.connect(lambda v: self.scale_value_label.setText(f"{v}%"))
+        scale_layout.addWidget(self.scale_slider)
+        scale_layout.addWidget(self.scale_value_label)
+        image_layout.addLayout(scale_layout)
+        
+        self.image_group.setLayout(image_layout)
+        layout.addWidget(self.image_group)
+        
+        # 通用设置
+        common_group = QGroupBox("通用设置")
+        common_layout = QVBoxLayout()
+        
+        common_layout.addWidget(QLabel("透明度:"))
+        opacity_layout = QHBoxLayout()
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setValue(80)
+        self.opacity_slider.valueChanged.connect(self.update_preview)
+        self.opacity_value_label = QLabel("80%")
+        self.opacity_slider.valueChanged.connect(lambda v: self.opacity_value_label.setText(f"{v}%"))
+        opacity_layout.addWidget(self.opacity_slider)
+        opacity_layout.addWidget(self.opacity_value_label)
+        common_layout.addLayout(opacity_layout)
+        
+        common_layout.addWidget(QLabel("旋转角度:"))
+        rotation_layout = QHBoxLayout()
+        self.rotation_slider = QSlider(Qt.Horizontal)
+        self.rotation_slider.setRange(-180, 180)
+        self.rotation_slider.setValue(0)
+        self.rotation_slider.valueChanged.connect(self.update_preview)
+        self.rotation_value_label = QLabel("0°")
+        self.rotation_slider.valueChanged.connect(lambda v: self.rotation_value_label.setText(f"{v}°"))
+        rotation_layout.addWidget(self.rotation_slider)
+        rotation_layout.addWidget(self.rotation_value_label)
+        common_layout.addLayout(rotation_layout)
+        
+        common_layout.addWidget(QLabel("预设位置:"))
+        self.preset_position_combo = QComboBox()
+        self.preset_position_combo.addItems([
+            "左上", "上中", "右上",
+            "左中", "正中", "右中",
+            "左下", "下中", "右下"
+        ])
+        self.preset_position_combo.setCurrentIndex(8)  # 默认右下
+        self.preset_position_combo.currentIndexChanged.connect(self.apply_preset_position)
+        common_layout.addWidget(self.preset_position_combo)
+        
+        common_group.setLayout(common_layout)
+        layout.addWidget(common_group)
+        
+        # 导出设置
+        export_group = QGroupBox("导出设置")
+        export_layout = QVBoxLayout()
+        
+        export_layout.addWidget(QLabel("输出格式:"))
+        self.output_format_combo = QComboBox()
+        self.output_format_combo.addItems(["PNG", "JPEG"])
+        export_layout.addWidget(self.output_format_combo)
+        
+        export_layout.addWidget(QLabel("JPEG质量:"))
+        quality_layout = QHBoxLayout()
+        self.jpeg_quality_slider = QSlider(Qt.Horizontal)
+        self.jpeg_quality_slider.setRange(0, 100)
+        self.jpeg_quality_slider.setValue(95)
+        self.jpeg_quality_value_label = QLabel("95")
+        self.jpeg_quality_slider.valueChanged.connect(
+            lambda v: self.jpeg_quality_value_label.setText(str(v))
+        )
+        quality_layout.addWidget(self.jpeg_quality_slider)
+        quality_layout.addWidget(self.jpeg_quality_value_label)
+        export_layout.addLayout(quality_layout)
+        
+        export_layout.addWidget(QLabel("文件名前缀:"))
+        self.prefix_input = QLineEdit()
+        export_layout.addWidget(self.prefix_input)
+        
+        export_layout.addWidget(QLabel("文件名后缀:"))
+        self.suffix_input = QLineEdit()
+        self.suffix_input.setText("_watermarked")
+        export_layout.addWidget(self.suffix_input)
+        
+        export_group.setLayout(export_layout)
+        layout.addWidget(export_group)
+        
+        # 模板管理
+        template_group = QGroupBox("模板管理")
+        template_layout = QVBoxLayout()
+        
+        template_btn_layout1 = QHBoxLayout()
+        save_template_btn = QPushButton("保存模板")
+        save_template_btn.clicked.connect(self.save_template)
+        template_btn_layout1.addWidget(save_template_btn)
+        
+        load_template_btn = QPushButton("加载模板")
+        load_template_btn.clicked.connect(self.load_template)
+        template_btn_layout1.addWidget(load_template_btn)
+        template_layout.addLayout(template_btn_layout1)
+        
+        delete_template_btn = QPushButton("删除模板")
+        delete_template_btn.clicked.connect(self.delete_template)
+        template_layout.addWidget(delete_template_btn)
+        
+        template_group.setLayout(template_layout)
+        layout.addWidget(template_group)
+        
+        # 导出按钮
+        export_btn = QPushButton("批量导出")
+        export_btn.setStyleSheet("font-size: 14px; font-weight: bold; padding: 10px;")
+        export_btn.clicked.connect(self.export_images)
+        layout.addWidget(export_btn)
+        
+        layout.addStretch()
+        scroll.setWidget(scroll_widget)
+        main_layout.addWidget(scroll)
+        
+        return panel
+    
+    def on_watermark_type_changed(self, index):
+        """水印类型改变"""
+        if index == 0:  # 文本水印
+            self.text_group.setVisible(True)
+            self.image_group.setVisible(False)
+            self.current_config['watermark_type'] = 'text'
+        else:  # 图片水印
+            self.text_group.setVisible(False)
+            self.image_group.setVisible(True)
+            self.current_config['watermark_type'] = 'image'
+        self.update_preview()
+    
+    def choose_color(self):
+        """选择颜色"""
+        color = QColorDialog.getColor()
+        if color.isValid():
+            self.current_config['color'] = [color.red(), color.green(), color.blue(), color.alpha()]
+            self.update_color_button()
+            self.update_preview()
+    
+    def update_color_button(self):
+        """更新颜色按钮显示"""
+        color = self.current_config['color']
+        self.color_btn.setStyleSheet(
+            f"background-color: rgba({color[0]}, {color[1]}, {color[2]}, {color[3]});"
+        )
+    
+    def choose_watermark_image(self):
+        """选择水印图片"""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "选择水印图片", "", "图片文件 (*.png *.jpg *.jpeg *.bmp)"
+        )
+        if file_path:
+            try:
+                self.watermark_image = Image.open(file_path)
+                self.current_config['watermark_image_path'] = file_path
+                self.watermark_image_label.setText(os.path.basename(file_path))
+                self.update_preview()
+            except Exception as e:
+                QMessageBox.warning(self, "错误", f"无法加载水印图片: {e}")
+    
+    def import_images(self):
+        """导入图片"""
+        file_paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择图片", "", "图片文件 (*.png *.jpg *.jpeg *.bmp *.tiff *.tif)"
+        )
+        if file_paths:
+            self.add_images(file_paths)
+    
+    def import_folder(self):
+        """导入文件夹"""
+        folder_path = QFileDialog.getExistingDirectory(self, "选择文件夹")
+        if folder_path:
+            file_paths = []
+            for root, dirs, files in os.walk(folder_path):
+                for file in files:
+                    if file.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')):
+                        file_paths.append(os.path.join(root, file))
+            if file_paths:
+                self.add_images(file_paths)
+            else:
+                QMessageBox.information(self, "提示", "文件夹中没有找到图片文件")
+    
+    def add_images(self, file_paths):
+        """添加图片到列表"""
+        for file_path in file_paths:
+            try:
+                img = Image.open(file_path)
+                self.image_files.append((file_path, img))
+                self.image_list.addItem(os.path.basename(file_path))
+            except Exception as e:
+                print(f"无法加载图片 {file_path}: {e}")
+        
+        # 自动选择第一张图片
+        if self.current_image_index == -1 and len(self.image_files) > 0:
+            self.image_list.setCurrentRow(0)
+    
+    def clear_images(self):
+        """清空图片列表"""
+        self.image_files.clear()
+        self.image_list.clear()
+        self.current_image_index = -1
+        self.preview_label.clear()
+        self.preview_label.setText("请导入图片")
+    
+    def on_image_selected(self, index):
+        """图片选择改变"""
+        if index >= 0 and index < len(self.image_files):
+            self.current_image_index = index
+            self.update_preview()
+    
+    def apply_preset_position(self):
+        """应用预设位置"""
+        if self.current_image_index < 0:
+            return
+        
+        position_map = {
+            0: 'top-left', 1: 'top-center', 2: 'top-right',
+            3: 'middle-left', 4: 'middle-center', 5: 'middle-right',
+            6: 'bottom-left', 7: 'bottom-center', 8: 'bottom-right'
+        }
+        
+        position_name = position_map[self.preset_position_combo.currentIndex()]
+        self.current_config['preset_position'] = position_name
+        
+        # 计算预设位置
+        base_image = self.image_files[self.current_image_index][1]
+        watermark_size = self.get_watermark_size()
+        
+        if watermark_size:
+            position = WatermarkProcessor.get_preset_position(
+                base_image.width, base_image.height,
+                watermark_size[0], watermark_size[1],
+                position_name
+            )
+            self.current_config['position'] = list(position)
+            self.update_preview()
+    
+    def get_watermark_size(self):
+        """获取水印尺寸"""
+        if self.current_config['watermark_type'] == 'text':
+            text = self.text_input.text()
+            if not text:
+                return None
+            text_image = WatermarkProcessor.text_to_image(
+                text,
+                self.font_size_spin.value(),
+                tuple(self.current_config['color'])
+            )
+            return (text_image.width, text_image.height)
+        else:
+            if self.watermark_image:
+                scale = self.scale_slider.value() / 100.0
+                return (int(self.watermark_image.width * scale), 
+                       int(self.watermark_image.height * scale))
+        return None
+    
+    def on_watermark_dragged(self, x, y):
+        """水印拖拽事件"""
+        self.current_config['position'] = [x, y]
+        self.update_preview()
+    
+    def update_preview(self):
+        """更新预览"""
+        if self.current_image_index < 0 or self.current_image_index >= len(self.image_files):
+            return
+        
+        file_path, base_image = self.image_files[self.current_image_index]
+        
+        try:
+            # 应用水印
+            if self.current_config['watermark_type'] == 'text':
+                text = self.text_input.text()
+                if not text:
+                    result = base_image.copy()
+                else:
+                    result = WatermarkProcessor.apply_text_watermark(
+                        base_image,
+                        text,
+                        tuple(self.current_config['position']),
+                        self.font_size_spin.value(),
+                        tuple(self.current_config['color']),
+                        self.opacity_slider.value(),
+                        self.rotation_slider.value()
+                    )
+            else:  # 图片水印
+                if self.watermark_image:
+                    result = WatermarkProcessor.apply_image_watermark(
+                        base_image,
+                        self.watermark_image,
+                        tuple(self.current_config['position']),
+                        self.opacity_slider.value(),
+                        self.rotation_slider.value(),
+                        self.scale_slider.value() / 100.0
+                    )
+                else:
+                    result = base_image.copy()
+            
+            # 转换为QPixmap显示
+            result_rgb = result.convert('RGB')
+            data = result_rgb.tobytes("raw", "RGB")
+            qimage = QImage(data, result_rgb.width, result_rgb.height, QImage.Format_RGB888)
+            pixmap = QPixmap.fromImage(qimage)
+            
+            # 缩放以适应预览区域
+            max_width = 1200
+            max_height = 800
+            if pixmap.width() > max_width or pixmap.height() > max_height:
+                pixmap = pixmap.scaled(max_width, max_height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            
+            self.preview_label.set_preview_image(pixmap)
+            
+            # 计算水印区域（用于拖拽检测）
+            scale_factor = pixmap.width() / result.width
+            watermark_size = self.get_watermark_size()
+            if watermark_size:
+                scaled_x = int(self.current_config['position'][0] * scale_factor)
+                scaled_y = int(self.current_config['position'][1] * scale_factor)
+                scaled_w = int(watermark_size[0] * scale_factor)
+                scaled_h = int(watermark_size[1] * scale_factor)
+                self.preview_label.set_watermark_rect(
+                    QRect(scaled_x - scaled_w // 2, scaled_y - scaled_h // 2, scaled_w, scaled_h)
+                )
+                self.preview_label.set_watermark_position(scaled_x, scaled_y)
+            
+        except Exception as e:
+            print(f"预览失败: {e}")
+    
+    def export_images(self):
+        """批量导出图片"""
+        if not self.image_files:
+            QMessageBox.warning(self, "警告", "没有图片可导出")
+            return
+        
+        output_dir = QFileDialog.getExistingDirectory(self, "选择输出文件夹")
+        if not output_dir:
+            return
+        
+        # 检查是否与原文件夹相同
+        source_dirs = set(os.path.dirname(f[0]) for f in self.image_files)
+        if output_dir in source_dirs:
+            QMessageBox.warning(self, "警告", "为防止覆盖原图，不能导出到原文件夹")
+            return
+        
+        # 获取导出参数
+        output_format = self.output_format_combo.currentText()
+        jpeg_quality = self.jpeg_quality_slider.value()
+        prefix = self.prefix_input.text()
+        suffix = self.suffix_input.text()
+        
+        success_count = 0
+        for file_path, base_image in self.image_files:
+            try:
+                # 应用水印
+                if self.current_config['watermark_type'] == 'text':
+                    text = self.text_input.text()
+                    if text:
+                        result = WatermarkProcessor.apply_text_watermark(
+                            base_image,
+                            text,
+                            tuple(self.current_config['position']),
+                            self.font_size_spin.value(),
+                            tuple(self.current_config['color']),
+                            self.opacity_slider.value(),
+                            self.rotation_slider.value()
+                        )
+                    else:
+                        result = base_image.copy()
+                else:
+                    if self.watermark_image:
+                        result = WatermarkProcessor.apply_image_watermark(
+                            base_image,
+                            self.watermark_image,
+                            tuple(self.current_config['position']),
+                            self.opacity_slider.value(),
+                            self.rotation_slider.value(),
+                            self.scale_slider.value() / 100.0
+                        )
+                    else:
+                        result = base_image.copy()
+                
+                # 生成输出文件名
+                filename = os.path.basename(file_path)
+                name, ext = os.path.splitext(filename)
+                new_filename = f"{prefix}{name}{suffix}.{output_format.lower()}"
+                output_path = os.path.join(output_dir, new_filename)
+                
+                # 导出
+                if ImageExporter.export_image(result, output_path, output_format, jpeg_quality):
+                    success_count += 1
+                
+            except Exception as e:
+                print(f"导出失败 {file_path}: {e}")
+        
+        QMessageBox.information(self, "完成", f"成功导出 {success_count}/{len(self.image_files)} 张图片")
+    
+    def save_template(self):
+        """保存模板"""
+        template_name, ok = QInputDialog.getText(self, "保存模板", "输入模板名称:")
+        if ok and template_name:
+            config = self.get_current_config()
+            if self.config_manager.save_template(template_name, config):
+                QMessageBox.information(self, "成功", "模板保存成功")
+            else:
+                QMessageBox.warning(self, "错误", "模板保存失败")
+    
+    def load_template(self):
+        """加载模板"""
+        templates = self.config_manager.list_templates()
+        if not templates:
+            QMessageBox.information(self, "提示", "没有保存的模板")
+            return
+        
+        template_name, ok = QInputDialog.getItem(
+            self, "加载模板", "选择模板:", templates, 0, False
+        )
+        if ok and template_name:
+            config = self.config_manager.load_template(template_name)
+            if config:
+                self.current_config = config
+                self.load_config_to_ui()
+                self.update_preview()
+                QMessageBox.information(self, "成功", "模板加载成功")
+            else:
+                QMessageBox.warning(self, "错误", "模板加载失败")
+    
+    def delete_template(self):
+        """删除模板"""
+        templates = self.config_manager.list_templates()
+        if not templates:
+            QMessageBox.information(self, "提示", "没有保存的模板")
+            return
+        
+        template_name, ok = QInputDialog.getItem(
+            self, "删除模板", "选择要删除的模板:", templates, 0, False
+        )
+        if ok and template_name:
+            reply = QMessageBox.question(
+                self, "确认", f"确定要删除模板 '{template_name}' 吗?",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.Yes:
+                if self.config_manager.delete_template(template_name):
+                    QMessageBox.information(self, "成功", "模板删除成功")
+                else:
+                    QMessageBox.warning(self, "错误", "模板删除失败")
+    
+    def get_current_config(self):
+        """获取当前配置"""
+        config = {
+            'watermark_type': self.current_config['watermark_type'],
+            'text': self.text_input.text(),
+            'font_size': self.font_size_spin.value(),
+            'color': self.current_config['color'],
+            'opacity': self.opacity_slider.value(),
+            'rotation': self.rotation_slider.value(),
+            'position': self.current_config['position'],
+            'preset_position': self.current_config['preset_position'],
+            'watermark_image_path': self.current_config.get('watermark_image_path', ''),
+            'scale': self.scale_slider.value() / 100.0,
+            'output_format': self.output_format_combo.currentText(),
+            'jpeg_quality': self.jpeg_quality_slider.value(),
+            'output_prefix': self.prefix_input.text(),
+            'output_suffix': self.suffix_input.text(),
+        }
+        return config
+    
+    def load_config_to_ui(self):
+        """将配置加载到UI"""
+        # 水印类型
+        if self.current_config['watermark_type'] == 'text':
+            self.watermark_type_combo.setCurrentIndex(0)
+        else:
+            self.watermark_type_combo.setCurrentIndex(1)
+        
+        # 文本设置
+        self.text_input.setText(self.current_config.get('text', '水印文本'))
+        self.font_size_spin.setValue(self.current_config.get('font_size', 48))
+        self.update_color_button()
+        
+        # 图片水印
+        watermark_path = self.current_config.get('watermark_image_path', '')
+        if watermark_path and os.path.exists(watermark_path):
+            try:
+                self.watermark_image = Image.open(watermark_path)
+                self.watermark_image_label.setText(os.path.basename(watermark_path))
+            except:
+                pass
+        
+        # 通用设置
+        self.opacity_slider.setValue(self.current_config.get('opacity', 80))
+        self.rotation_slider.setValue(self.current_config.get('rotation', 0))
+        self.scale_slider.setValue(int(self.current_config.get('scale', 1.0) * 100))
+        
+        # 导出设置
+        self.output_format_combo.setCurrentText(self.current_config.get('output_format', 'PNG'))
+        self.jpeg_quality_slider.setValue(self.current_config.get('jpeg_quality', 95))
+        self.prefix_input.setText(self.current_config.get('output_prefix', ''))
+        self.suffix_input.setText(self.current_config.get('output_suffix', '_watermarked'))
+    
+    def closeEvent(self, event):
+        """关闭事件"""
+        # 保存当前配置
+        config = self.get_current_config()
+        self.config_manager.save_last_config(config)
+        event.accept()

@@ -1,37 +1,75 @@
-"""打包脚本 - 使用PyInstaller打包为exe"""
+"""
+打包脚本
+使用PyInstaller将应用打包为Windows可执行文件
+"""
+
 import os
+import subprocess
 import sys
 import shutil
-from pathlib import Path
 
 
-def build():
-    """执行打包"""
-    print("开始打包程序...")
+def build_exe():
+    """构建可执行文件"""
+    print("开始打包应用...")
     
-    # 清理之前的打包文件
-    if Path('dist').exists():
-        shutil.rmtree('dist')
-    if Path('build').exists():
-        shutil.rmtree('build')
-    
-    # PyInstaller命令
-    cmd = [
+    # PyInstaller参数
+    params = [
         'pyinstaller',
-        '--name=照片水印工具',
-        '--windowed',  # 不显示控制台窗口
-        '--onefile',   # 打包为单个exe
-        '--clean',     # 清理临时文件
-        '--noconfirm', # 不确认覆盖
-        'main.py'
+        '--name=PhotoWatermark',  # 应用名称
+        '--windowed',  # 无控制台窗口
+        '--onefile',  # 打包成单个文件
+        '--clean',  # 清理临时文件
+        '--noconfirm',  # 不询问确认
+        'src/main.py',  # 入口文件
     ]
     
-    # 执行打包
-    os.system(' '.join(cmd))
+    # 添加图标（如果存在）
+    if os.path.exists('icon.ico'):
+        params.insert(-1, '--icon=icon.ico')
     
-    print("\n打包完成！")
-    print(f"可执行文件位置: {Path('dist').absolute()}")
+    try:
+        # 执行打包
+        result = subprocess.run(params, check=True)
+        
+        if result.returncode == 0:
+            print("\n✓ 打包成功!")
+            print(f"可执行文件位于: dist/PhotoWatermark.exe")
+        else:
+            print("\n✗ 打包失败")
+            sys.exit(1)
+            
+    except subprocess.CalledProcessError as e:
+        print(f"\n✗ 打包失败: {e}")
+        sys.exit(1)
+    except FileNotFoundError:
+        print("\n✗ 错误: 未找到 pyinstaller")
+        print("请先安装: pip install pyinstaller")
+        sys.exit(1)
 
 
-if __name__ == '__main__':
-    build()
+def clean():
+    """清理构建文件"""
+    print("清理构建文件...")
+    
+    dirs_to_remove = ['build', 'dist', '__pycache__']
+    files_to_remove = ['PhotoWatermark.spec']
+    
+    for d in dirs_to_remove:
+        if os.path.exists(d):
+            shutil.rmtree(d)
+            print(f"已删除: {d}/")
+    
+    for f in files_to_remove:
+        if os.path.exists(f):
+            os.remove(f)
+            print(f"已删除: {f}")
+    
+    print("清理完成")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == 'clean':
+        clean()
+    else:
+        build_exe()

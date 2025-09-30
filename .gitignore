@@ -20,10 +20,13 @@ wheels/
 .installed.cfg
 *.egg
 
-# Virtual Environment
+# PyInstaller
+*.spec
+
+# Virtual environments
 venv/
-ENV/
 env/
+ENV/
 
 # IDE
 .vscode/
@@ -32,10 +35,11 @@ env/
 *.swo
 *~
 
-# PyInstaller
-*.spec
+# OS
+.DS_Store
+Thumbs.db
 
-# Project specific
-config/templates/
+# Application specific
+templates/
 output/
 *.log
