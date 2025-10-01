@@ -543,8 +543,8 @@ class MainWindow(QMainWindow):
                 self, 
                 "导入方式", 
                 "是否递归导入所有子文件夹中的图片？\n\n"
-                "点击"是"：导入当前文件夹及所有子文件夹\n"
-                "点击"否"：仅导入当前文件夹",
+                "点击\"是\"：导入当前文件夹及所有子文件夹\n"
+                "点击\"否\"：仅导入当前文件夹",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.Yes
             )
