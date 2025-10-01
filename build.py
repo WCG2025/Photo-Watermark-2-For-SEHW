@@ -33,17 +33,17 @@ def build_exe():
         result = subprocess.run(params, check=True)
         
         if result.returncode == 0:
-            print("\n✓ 打包成功!")
+            print("\n[成功] 打包成功!")
             print(f"可执行文件位于: dist/PhotoWatermark.exe")
         else:
-            print("\n✗ 打包失败")
+            print("\n[失败] 打包失败")
             sys.exit(1)
             
     except subprocess.CalledProcessError as e:
-        print(f"\n✗ 打包失败: {e}")
+        print(f"\n[失败] 打包失败: {e}")
         sys.exit(1)
     except FileNotFoundError:
-        print("\n✗ 错误: 未找到 pyinstaller")
+        print("\n[错误] 未找到 pyinstaller")
         print("请先安装: pip install pyinstaller")
         sys.exit(1)
 
