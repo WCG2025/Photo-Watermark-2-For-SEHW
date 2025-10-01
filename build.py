@@ -21,6 +21,10 @@ def build_exe():
         '--onefile',  # 打包成单个文件
         '--clean',  # 清理临时文件
         '--noconfirm',  # 不询问确认
+        '--paths=src',  # 添加模块搜索路径
+        '--hidden-import=gui',  # 明确导入 gui 模块
+        '--hidden-import=watermark',  # 明确导入 watermark 模块
+        '--hidden-import=config_manager',  # 明确导入 config_manager 模块
         'src/main.py',  # 入口文件
     ]
     
