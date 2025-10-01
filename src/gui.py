@@ -538,11 +538,31 @@ class MainWindow(QMainWindow):
         """导入文件夹"""
         folder_path = QFileDialog.getExistingDirectory(self, "选择文件夹")
         if folder_path:
+            # 询问是否递归导入
+            reply = QMessageBox.question(
+                self, 
+                "导入方式", 
+                "是否递归导入所有子文件夹中的图片？\n\n"
+                "点击"是"：导入当前文件夹及所有子文件夹\n"
+                "点击"否"：仅导入当前文件夹",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes
+            )
+            
             file_paths = []
-            for root, dirs, files in os.walk(folder_path):
-                for file in files:
-                    if file.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')):
-                        file_paths.append(os.path.join(root, file))
+            if reply == QMessageBox.Yes:
+                # 递归导入
+                for root, dirs, files in os.walk(folder_path):
+                    for file in files:
+                        if file.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')):
+                            file_paths.append(os.path.join(root, file))
+            else:
+                # 仅导入当前文件夹
+                for file in os.listdir(folder_path):
+                    file_path = os.path.join(folder_path, file)
+                    if os.path.isfile(file_path) and file.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')):
+                        file_paths.append(file_path)
+            
             if file_paths:
                 self.add_images(file_paths)
             else:
@@ -1032,6 +1052,17 @@ class MainWindow(QMainWindow):
         if ok and template_name:
             config = self.config_manager.load_template(template_name)
             if config:
+                # 如果有相对位置，根据当前图片尺寸计算绝对位置
+                if 'position_ratio' in config and self.current_image_index >= 0:
+                    base_image = self.image_files[self.current_image_index][1]
+                    config['position'] = self.ratio_to_position(
+                        config['position_ratio'],
+                        base_image.width,
+                        base_image.height
+                    )
+                elif 'position' not in config:
+                    config['position'] = [100, 100]  # 默认位置
+                
                 self.current_config = config
                 self.load_config_to_ui()
                 self.update_preview()
@@ -1060,8 +1091,32 @@ class MainWindow(QMainWindow):
                 else:
                     QMessageBox.warning(self, "错误", "模板删除失败")
     
+    def position_to_ratio(self, position, image_width, image_height):
+        """将绝对位置转换为相对比例"""
+        if image_width > 0 and image_height > 0:
+            x_ratio = position[0] / image_width
+            y_ratio = position[1] / image_height
+            return [x_ratio, y_ratio]
+        return [0.5, 0.5]  # 默认中心位置
+    
+    def ratio_to_position(self, ratio, image_width, image_height):
+        """将相对比例转换为绝对位置"""
+        x = int(ratio[0] * image_width)
+        y = int(ratio[1] * image_height)
+        return [x, y]
+    
     def get_current_config(self):
         """获取当前配置"""
+        # 计算水印位置比例
+        position_ratio = [0.5, 0.5]  # 默认中心
+        if self.current_image_index >= 0 and self.current_image_index < len(self.image_files):
+            base_image = self.image_files[self.current_image_index][1]
+            position_ratio = self.position_to_ratio(
+                self.current_config['position'],
+                base_image.width,
+                base_image.height
+            )
+        
         config = {
             'watermark_type': self.current_config['watermark_type'],
             'text': self.text_input.text(),
@@ -1069,7 +1124,7 @@ class MainWindow(QMainWindow):
             'color': self.current_config['color'],
             'opacity': self.opacity_slider.value(),
             'rotation': self.rotation_slider.value(),
-            'position': self.current_config['position'],
+            'position_ratio': position_ratio,  # 保存比例而不是绝对位置
             'preset_position': self.current_config['preset_position'],
             'watermark_image_path': self.current_config.get('watermark_image_path', ''),
             'scale': self.scale_slider.value() / 100.0,
@@ -1083,6 +1138,17 @@ class MainWindow(QMainWindow):
     
     def load_config_to_ui(self):
         """将配置加载到UI"""
+        # 如果有相对位置，根据当前图片计算绝对位置
+        if 'position_ratio' in self.current_config and self.current_image_index >= 0:
+            base_image = self.image_files[self.current_image_index][1]
+            self.current_config['position'] = self.ratio_to_position(
+                self.current_config['position_ratio'],
+                base_image.width,
+                base_image.height
+            )
+        elif 'position' not in self.current_config:
+            self.current_config['position'] = [100, 100]
+        
         # 水印类型
         if self.current_config['watermark_type'] == 'text':
             self.watermark_type_combo.setCurrentIndex(0)
