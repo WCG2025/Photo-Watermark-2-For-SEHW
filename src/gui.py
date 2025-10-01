@@ -109,6 +109,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("照片水印工具")
         self.setGeometry(100, 100, 1400, 900)
         
+        # 启用拖放功能
+        self.setAcceptDrops(True)
+        
         # 初始化配置管理器
         self.config_manager = ConfigManager()
         self.current_config = self.config_manager.load_last_config()
@@ -1190,3 +1193,23 @@ class MainWindow(QMainWindow):
         config = self.get_current_config()
         self.config_manager.save_last_config(config)
         event.accept()
+    
+    def dragEnterEvent(self, event):
+        """拖入事件"""
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+    
+    def dropEvent(self, event):
+        """放下事件"""
+        if event.mimeData().hasUrls():
+            file_paths = []
+            for url in event.mimeData().urls():
+                file_path = url.toLocalFile()
+                # 检查是否为图片文件
+                if file_path.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')):
+                    file_paths.append(file_path)
+            
+            if file_paths:
+                self.add_images(file_paths)
+                QMessageBox.information(self, "导入成功", f"成功导入 {len(file_paths)} 张图片")
+            event.acceptProposedAction()
