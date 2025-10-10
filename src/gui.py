@@ -518,6 +518,9 @@ class MainWindow(QMainWindow):
                 self.watermark_image = Image.open(file_path)
                 # 根据 EXIF 信息自动旋转图片，修复方向问题
                 self.watermark_image = ImageOps.exif_transpose(self.watermark_image)
+                if self.watermark_image is None:
+                    # 如果 exif_transpose 返回 None，尝试直接使用原图
+                    self.watermark_image = Image.open(file_path)
                 self.watermark_image.load()  # 立即加载图片数据
                 self.current_config['watermark_image_path'] = file_path
                 self.watermark_image_label.setText(os.path.basename(file_path))
@@ -581,6 +584,9 @@ class MainWindow(QMainWindow):
                 img = Image.open(file_path)
                 # 根据 EXIF 信息自动旋转图片，修复方向问题
                 img = ImageOps.exif_transpose(img)
+                if img is None:
+                    # 如果 exif_transpose 返回 None，尝试直接使用原图
+                    img = Image.open(file_path)
                 img.load()  # 立即加载图片数据，避免懒加载导致的问题
                 new_index = len(self.image_files)
                 self.image_files.append((file_path, img))
@@ -604,10 +610,7 @@ class MainWindow(QMainWindow):
                 thumbnail.thumbnail((80, 80), Image.Resampling.LANCZOS)
                 
                 # 转换为QPixmap
-                thumbnail_rgb = thumbnail.convert('RGB')
-                data = thumbnail_rgb.tobytes("raw", "RGB")
-                qimage = QImage(data, thumbnail_rgb.width, thumbnail_rgb.height, QImage.Format_RGB888)
-                pixmap = QPixmap.fromImage(qimage)
+                pixmap = self.pil_to_qpixmap(thumbnail)
                 
                 # 创建列表项并设置图标
                 item = QListWidgetItem(QIcon(pixmap), os.path.basename(file_path))
@@ -779,6 +782,40 @@ class MainWindow(QMainWindow):
             # 更新预览，但不重新计算水印位置
             self.update_preview(keep_drag_position=True)
     
+    def pil_to_qpixmap(self, pil_image):
+        """将 PIL Image 正确转换为 QPixmap，处理各种颜色模式"""
+        try:
+            # 处理不同的颜色模式
+            if pil_image.mode == 'RGBA':
+                # RGBA 模式：创建白色背景并合成
+                background = Image.new('RGB', pil_image.size, (255, 255, 255))
+                background.paste(pil_image, mask=pil_image.split()[3])  # 使用 alpha 通道作为 mask
+                img_rgb = background
+            elif pil_image.mode == 'LA':
+                # LA 模式（灰度+透明）：转换为 RGBA 再处理
+                img_rgba = pil_image.convert('RGBA')
+                background = Image.new('RGB', img_rgba.size, (255, 255, 255))
+                background.paste(img_rgba, mask=img_rgba.split()[3])
+                img_rgb = background
+            elif pil_image.mode in ('L', 'P', '1'):
+                # 灰度或调色板模式：直接转换为 RGB
+                img_rgb = pil_image.convert('RGB')
+            elif pil_image.mode == 'RGB':
+                # 已经是 RGB，直接使用
+                img_rgb = pil_image
+            else:
+                # 其他模式：尝试转换为 RGB
+                img_rgb = pil_image.convert('RGB')
+            
+            # 转换为 QImage
+            data = img_rgb.tobytes("raw", "RGB")
+            qimage = QImage(data, img_rgb.width, img_rgb.height, QImage.Format_RGB888)
+            return QPixmap.fromImage(qimage)
+        except Exception as e:
+            print(f"图片转换错误: {e}")
+            # 返回空白图片作为fallback
+            return QPixmap(100, 100)
+    
     def update_preview(self, keep_drag_position=False):
         """更新预览"""
         if self.current_image_index < 0 or self.current_image_index >= len(self.image_files):
@@ -815,10 +852,7 @@ class MainWindow(QMainWindow):
                     result = base_image.copy()
             
             # 转换为QPixmap显示
-            result_rgb = result.convert('RGB')
-            data = result_rgb.tobytes("raw", "RGB")
-            qimage = QImage(data, result_rgb.width, result_rgb.height, QImage.Format_RGB888)
-            pixmap = QPixmap.fromImage(qimage)
+            pixmap = self.pil_to_qpixmap(result)
             
             # 缩放以适应预览区域
             max_width = 1200
@@ -1178,6 +1212,9 @@ class MainWindow(QMainWindow):
                 self.watermark_image = Image.open(watermark_path)
                 # 根据 EXIF 信息自动旋转图片，修复方向问题
                 self.watermark_image = ImageOps.exif_transpose(self.watermark_image)
+                if self.watermark_image is None:
+                    # 如果 exif_transpose 返回 None，尝试直接使用原图
+                    self.watermark_image = Image.open(watermark_path)
                 self.watermark_image.load()  # 立即加载图片数据
                 self.watermark_image_label.setText(os.path.basename(watermark_path))
             except:
