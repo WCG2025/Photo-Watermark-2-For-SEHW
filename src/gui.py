@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QScrollArea, QListWidgetItem)
 from PySide6.QtCore import Qt, Signal, QPoint, QRect, QSize
 from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor, QIcon
-from PIL import Image
+from PIL import Image, ImageOps
 import os
 
 from watermark import WatermarkProcessor, ImageExporter
@@ -516,6 +516,9 @@ class MainWindow(QMainWindow):
         if file_path:
             try:
                 self.watermark_image = Image.open(file_path)
+                # 根据 EXIF 信息自动旋转图片，修复方向问题
+                self.watermark_image = ImageOps.exif_transpose(self.watermark_image)
+                self.watermark_image.load()  # 立即加载图片数据
                 self.current_config['watermark_image_path'] = file_path
                 self.watermark_image_label.setText(os.path.basename(file_path))
                 self.update_preview()
@@ -576,6 +579,9 @@ class MainWindow(QMainWindow):
         for file_path in file_paths:
             try:
                 img = Image.open(file_path)
+                # 根据 EXIF 信息自动旋转图片，修复方向问题
+                img = ImageOps.exif_transpose(img)
+                img.load()  # 立即加载图片数据，避免懒加载导致的问题
                 new_index = len(self.image_files)
                 self.image_files.append((file_path, img))
                 
@@ -1170,6 +1176,9 @@ class MainWindow(QMainWindow):
         if watermark_path and os.path.exists(watermark_path):
             try:
                 self.watermark_image = Image.open(watermark_path)
+                # 根据 EXIF 信息自动旋转图片，修复方向问题
+                self.watermark_image = ImageOps.exif_transpose(self.watermark_image)
+                self.watermark_image.load()  # 立即加载图片数据
                 self.watermark_image_label.setText(os.path.basename(watermark_path))
             except:
                 pass
