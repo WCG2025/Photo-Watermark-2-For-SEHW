@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QColorDialog, QMessageBox, QInputDialog, QSplitter,
                                QScrollArea, QListWidgetItem)
 from PySide6.QtCore import Qt, Signal, QPoint, QRect, QSize
-from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor, QIcon
+from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QCursor, QIcon, QBrush
 from PIL import Image, ImageOps
 import os
 
@@ -99,6 +99,38 @@ class DraggableImageLabel(QLabel):
         if event.button() == Qt.LeftButton and self.dragging:
             self.dragging = False
             self.setCursor(QCursor(Qt.OpenHandCursor))
+    
+    def paintEvent(self, event):
+        """绘制事件，添加棋盘格背景以显示透明区域"""
+        painter = QPainter(self)
+        
+        # 绘制棋盘格背景（用于显示透明区域）
+        if self.preview_image and self.preview_image.hasAlphaChannel():
+            # 棋盘格大小
+            checker_size = 10
+            
+            # 计算图片在标签中的位置和大小
+            if self.pixmap():
+                pixmap_rect = self.pixmap().rect()
+                pixmap_rect.moveCenter(self.rect().center())
+                
+                # 只在图片区域绘制棋盘格
+                painter.setClipRect(pixmap_rect)
+                
+                # 绘制棋盘格
+                light_color = QColor(255, 255, 255)  # 白色
+                dark_color = QColor(204, 204, 204)   # 浅灰色
+                
+                for y in range(pixmap_rect.top(), pixmap_rect.bottom() + 1, checker_size):
+                    for x in range(pixmap_rect.left(), pixmap_rect.right() + 1, checker_size):
+                        # 交替颜色
+                        is_light = ((x - pixmap_rect.left()) // checker_size + 
+                                   (y - pixmap_rect.top()) // checker_size) % 2 == 0
+                        painter.fillRect(x, y, checker_size, checker_size, 
+                                       light_color if is_light else dark_color)
+        
+        # 调用父类的paintEvent来绘制图片
+        super().paintEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -783,36 +815,41 @@ class MainWindow(QMainWindow):
             self.update_preview(keep_drag_position=True)
     
     def pil_to_qpixmap(self, pil_image):
-        """将 PIL Image 正确转换为 QPixmap，处理各种颜色模式"""
+        """将 PIL Image 正确转换为 QPixmap，支持透明通道"""
         try:
             # 处理不同的颜色模式
             if pil_image.mode == 'RGBA':
-                # RGBA 模式：创建白色背景并合成
-                background = Image.new('RGB', pil_image.size, (255, 255, 255))
-                background.paste(pil_image, mask=pil_image.split()[3])  # 使用 alpha 通道作为 mask
-                img_rgb = background
+                # RGBA 模式：直接使用 RGBA 格式，保留透明通道
+                data = pil_image.tobytes("raw", "RGBA")
+                qimage = QImage(data, pil_image.width, pil_image.height, QImage.Format_RGBA8888)
+                return QPixmap.fromImage(qimage)
             elif pil_image.mode == 'LA':
-                # LA 模式（灰度+透明）：转换为 RGBA 再处理
+                # LA 模式（灰度+透明）：转换为 RGBA
                 img_rgba = pil_image.convert('RGBA')
-                background = Image.new('RGB', img_rgba.size, (255, 255, 255))
-                background.paste(img_rgba, mask=img_rgba.split()[3])
-                img_rgb = background
+                data = img_rgba.tobytes("raw", "RGBA")
+                qimage = QImage(data, img_rgba.width, img_rgba.height, QImage.Format_RGBA8888)
+                return QPixmap.fromImage(qimage)
             elif pil_image.mode in ('L', 'P', '1'):
-                # 灰度或调色板模式：直接转换为 RGB
+                # 灰度或调色板模式：转换为 RGB
                 img_rgb = pil_image.convert('RGB')
+                data = img_rgb.tobytes("raw", "RGB")
+                qimage = QImage(data, img_rgb.width, img_rgb.height, QImage.Format_RGB888)
+                return QPixmap.fromImage(qimage)
             elif pil_image.mode == 'RGB':
-                # 已经是 RGB，直接使用
-                img_rgb = pil_image
+                # RGB 模式：直接使用
+                data = pil_image.tobytes("raw", "RGB")
+                qimage = QImage(data, pil_image.width, pil_image.height, QImage.Format_RGB888)
+                return QPixmap.fromImage(qimage)
             else:
                 # 其他模式：尝试转换为 RGB
                 img_rgb = pil_image.convert('RGB')
-            
-            # 转换为 QImage
-            data = img_rgb.tobytes("raw", "RGB")
-            qimage = QImage(data, img_rgb.width, img_rgb.height, QImage.Format_RGB888)
-            return QPixmap.fromImage(qimage)
+                data = img_rgb.tobytes("raw", "RGB")
+                qimage = QImage(data, img_rgb.width, img_rgb.height, QImage.Format_RGB888)
+                return QPixmap.fromImage(qimage)
         except Exception as e:
             print(f"图片转换错误: {e}")
+            import traceback
+            traceback.print_exc()
             # 返回空白图片作为fallback
             return QPixmap(100, 100)
     
